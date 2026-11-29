@@ -1,7 +1,8 @@
 import {needle} from '../needle-api.js';
-import {cohorts, labels, options, selectFelt} from '../needle-state.js';
+import {cohorts, labels, needleStatus, options, selectFelt} from '../needle-state.js';
 import {action} from '../needle-form.js';
 import {drawTrace} from '../thread-map.js';
+import {offlinePanel, wireOffline} from './trace-offline.js';
 import {can, esc, flash, table, tag} from '../ui.js';
 
 function stitchForm(strip, count) {
@@ -29,13 +30,20 @@ export async function trace(root) {
   async function load(message) {
     const {felt, stitches} = await needle.readings(picker.value);
     const next = stitches.length ? stitches[stitches.length - 1].ordinal : 0;
+    const offline = felt.cohort === 'exercise' ? await needle.offline(felt.code) : null;
+    const merged = new Map((offline?.needles ?? []).map(row => [row.ordinal, row]));
     sheet.innerHTML = `<div class="workbench">
       <div><div class="trace-board"><h3>${esc(felt.code)} · ${esc(felt.lesson)}</h3>${tag(cohorts[felt.cohort])}
         <canvas id="needle-map" width="900" height="178" aria-label="针脚坐标带"></canvas></div>
-        ${table(['针号','节距 mm','偏移 mm','拉力 N','标注'],stitches.map(row => [row.ordinal, row.pitch_mm, row.offset_mm,
-          row.tension_n, labels[row.label]]))}</div>${stitchForm(felt, next)}</div>`;
+        ${table(['针号','节距 mm','偏移 mm','拉力 N','标注','课后合并'], stitches.map(row => {
+          const merge = merged.get(row.ordinal);
+          return [row.ordinal, row.pitch_mm, row.offset_mm, row.tension_n, labels[row.label],
+            merge ? (needleStatus[merge.status] ?? merge.status) : '—'];
+        }))}</div>${stitchForm(felt, next)}</div>
+      ${offline ? offlinePanel(offline) : ''}`;
     drawTrace(sheet.querySelector('canvas'), stitches, felt.pattern);
-    const form = sheet.querySelector('form');
+    if (offline) wireOffline(sheet, felt.code, message => load(message));
+    const form = sheet.querySelector('#mark-needle');
     if (message && form) flash(form, message);
     action(form, async body => {
       await needle.mark(felt.code, body);
